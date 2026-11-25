@@ -4,9 +4,8 @@ const crypto = require( 'crypto' );
 const uuidv4 = require( 'uuid/v4' );
 
 describe( 'Run Single Job', function() {
-	const title = utils.title( 'RunJob' );
 	const client = new REST( 'rest.php/eventbus/v0/internal' );
-	let mindy, editResults, siteInfo;
+	let title, mindy, editResults, siteInfo;
 
 	const getDeletePageJobEvent = function () {
 		const event = {
@@ -40,6 +39,7 @@ describe( 'Run Single Job', function() {
 	};
 
 	before( async () => {
+		title = utils.title( 'RunJob' );
 		mindy = await action.mindy();
 		editResults = await mindy.edit( title, { text: 'Create Page', summary: 'edit 1' } );
 		siteInfo = await mindy.meta( 'siteinfo', {}, 'general' );
