@@ -19,7 +19,6 @@ use MediaWiki\Revision\RevisionStore;
 use MediaWiki\Storage\EditResult;
 use MediaWiki\Tests\MockWikiMapTrait;
 use MediaWiki\Title\Title;
-use MediaWiki\User\User;
 use MediaWiki\User\UserFactory;
 use MediaWiki\User\UserIdentity;
 use MediaWiki\WikiMap\WikiMap;
@@ -199,7 +198,7 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 	 *
 	 * If $performer is null, the revision author will be used.
 	 * @param WikiPage $wikiPage
-	 * @param User|null $performer
+	 * @param UserIdentity|null $performer
 	 * @param RevisionRecord|null $currentRevision
 	 * @param string|null $eventTimestamp
 	 * @param string|null $comment
@@ -208,7 +207,7 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 	 */
 	private function createExpectedPageChangeEvent(
 		WikiPage $wikiPage,
-		?User $performer = null,
+		?UserIdentity $performer = null,
 		?RevisionRecord $currentRevision = null,
 		?string $eventTimestamp = null,
 		?string $comment = null,
@@ -450,8 +449,6 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		$this->editPage(
 			$wikiPage0,
 			$wikiPage0->getContent()->getText() . ' edit1',
-			'test edit summary',
-			$this->getTestUser()->getUser(),
 		);
 
 		$expected = $this->createExpectedPageChangeEvent(
@@ -500,8 +497,6 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		$this->editPage(
 			$wikiPage0,
 			$wikiPage0->getContent()->getText() . ' edit1',
-			'test edit summary',
-			$this->getTestUser()->getUser(),
 		);
 
 		$currentRevision = $wikiPage0->getRevisionRecord();
@@ -574,8 +569,6 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		$this->editPage(
 			$wikiPage0,
 			$wikiPage0->getContent()->getText() . ' edit1',
-			'test edit summary',
-			$this->getTestUser()->getUser(),
 		);
 
 		$currentRevision = $wikiPage0->getRevisionRecord();
@@ -646,8 +639,6 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		$this->editPage(
 			$wikiPage0,
 			$wikiPage0->getContent()->getText() . ' premove edit',
-			'test premove edit summary',
-			$this->getTestUser()->getUser(),
 		);
 
 		// Prior title for the move: same page ID as after the move, but the pre-move DB key.
@@ -921,8 +912,6 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		$this->editPage(
 			$wikiPage0,
 			$wikiPage0->getContent()->getText() . ' edit1',
-			'test edit summary',
-			$this->getTestUser()->getUser(),
 		);
 
 		$actual = $this->newSerializerWithWikibaseIds( 'Q42', 'wikidatawiki' )->toEditEvent(
