@@ -12,7 +12,6 @@ use MediaWiki\Page\PageReferenceValue;
 use MediaWiki\Revision\MutableRevisionRecord;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
-use MediaWiki\Tests\MockWikiMapTrait;
 use MediaWiki\Title\Title;
 use MediaWiki\Title\TitleValue;
 use MediaWiki\User\UserIdentity;
@@ -24,7 +23,6 @@ use MediaWiki\User\UserIdentityValue;
  * @group EventBus
  */
 class EventFactoryTest extends MediaWikiIntegrationTestCase {
-	use MockWikiMapTrait;
 
 	private const MOCK_PAGE_TITLE = 'EventFactoryTest';
 	private const MOCK_PAGE_ID = 23;
@@ -158,7 +156,6 @@ class EventFactoryTest extends MediaWikiIntegrationTestCase {
 
 	protected function setUp(): void {
 		parent::setUp();
-		$this->mockWikiMap();
 		$this->overrideConfigValue( MainConfigNames::ArticlePath, '/wiki/$1' );
 	}
 

@@ -1,10 +1,10 @@
 <?php
 
+use MediaWiki\Config\SiteConfiguration;
 use MediaWiki\Extension\EventBus\GlobalEditCountLookup;
 use MediaWiki\Extension\EventBus\Serializers\EventSerializer;
 use MediaWiki\Extension\EventBus\Serializers\MediaWiki\UserChangeEventSerializer;
 use MediaWiki\Extension\EventBus\Serializers\MediaWiki\UserEntitySerializer;
-use MediaWiki\Tests\MockWikiMapTrait;
 use MediaWiki\Title\TitleFactory;
 use MediaWiki\User\UserFactory;
 use MediaWiki\User\UserIdentityValue;
@@ -18,7 +18,6 @@ use Wikimedia\UUID\GlobalIdGenerator;
  * @group EventBus
  */
 class UserChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
-	use MockWikiMapTrait;
 
 	private const MOCK_UUID = '00000000-0000-4000-8000-000000000000';
 	private const MOCK_STREAM_NAME = 'mediawiki.user_change';
@@ -32,8 +31,6 @@ class UserChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 
 	public function setUp(): void {
 		parent::setUp();
-
-		$this->mockWikiMap();
 
 		$globalIdGenerator = $this->createMock( GlobalIdGenerator::class );
 		$globalIdGenerator->method( 'newUUIDv4' )->willReturn( self::MOCK_UUID );
@@ -466,7 +463,7 @@ class UserChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 
 	/**
 	 * When the affected user belongs to a foreign wiki that is registered
-	 * in WikiMap (here, via SiteLookup), meta.uri should resolve to a URL
+	 * in WikiMap (here, via $wgConf), meta.uri should resolve to a URL
 	 * on the foreign wiki's canonical server rather than the local one.
 	 *
 	 * @covers ::toGroupsChangedEvent
@@ -476,11 +473,13 @@ class UserChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		$foreignWikiId = 'foreignwiki';
 		$foreignServer = 'https://foreign.example.org';
 
-		// Re-mock WikiMap to register an extra foreign wiki.
-		$this->mockWikiMap(
-			'https://example.com',
-			[ [ 'wikiId' => $foreignWikiId, 'server' => $foreignServer ] ]
-		);
+		$conf = new SiteConfiguration();
+		$conf->settings = [
+			'wgServer' => [ $foreignWikiId => $foreignServer ],
+			'wgArticlePath' => [ $foreignWikiId => '/wiki/$1' ],
+		];
+		$conf->suffixes = [ 'wiki' ];
+		$this->setMwGlobals( 'wgConf', $conf );
 
 		$foreignUser = new UserIdentityValue( 7, 'ForeignUser', $foreignWikiId );
 

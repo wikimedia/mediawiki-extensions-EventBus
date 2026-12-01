@@ -14,7 +14,6 @@ use MediaWiki\Page\ProperPageIdentity;
 use MediaWiki\Registration\ExtensionRegistry;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\RevisionDelete\RevisionDeleter;
-use MediaWiki\Tests\MockWikiMapTrait;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
 use PHPUnit\Framework\Assert;
@@ -26,7 +25,6 @@ use Wikimedia\ScopedCallback;
  * @group EventBus
  */
 class PageChangeEmissionTest extends \MediaWikiIntegrationTestCase {
-	use MockWikiMapTrait;
 
 	private ?ScopedCallback $domainEventIngressesScope = null;
 
@@ -95,8 +93,6 @@ class PageChangeEmissionTest extends \MediaWikiIntegrationTestCase {
 
 		$commentFormatter = $this->createMock( CommentFormatter::class );
 		$this->setService( 'CommentFormatter', $commentFormatter );
-
-		$this->mockWikiMap();
 	}
 
 	protected function tearDown(): void {

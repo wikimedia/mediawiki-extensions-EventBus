@@ -2,7 +2,6 @@
 
 use MediaWiki\Extension\EventBus\Serializers\EventSerializer;
 use MediaWiki\Extension\EventBus\Serializers\MediaWiki\RevisionEntitySerializer;
-use MediaWiki\Tests\MockWikiMapTrait;
 use MediaWiki\Title\Title;
 
 /**
@@ -11,7 +10,6 @@ use MediaWiki\Title\Title;
  * @group EventBus
  */
 class RevisionEntitySerializerTest extends MediaWikiIntegrationTestCase {
-	use MockWikiMapTrait;
 
 	private const MOCK_PAGE_TITLE = 'MyPage';
 
@@ -28,7 +26,6 @@ class RevisionEntitySerializerTest extends MediaWikiIntegrationTestCase {
 		if ( $this->setUpHasRun ) {
 			return;
 		}
-		$this->mockWikiMap();
 
 		$this->revisionEntitySerializer = new RevisionEntitySerializer();
 

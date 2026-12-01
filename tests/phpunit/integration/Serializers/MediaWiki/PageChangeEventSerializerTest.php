@@ -17,7 +17,6 @@ use MediaWiki\Revision\MutableRevisionRecord;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\RevisionStore;
 use MediaWiki\Storage\EditResult;
-use MediaWiki\Tests\MockWikiMapTrait;
 use MediaWiki\Title\Title;
 use MediaWiki\User\UserFactory;
 use MediaWiki\User\UserIdentity;
@@ -30,7 +29,6 @@ use Wikimedia\UUID\GlobalIdGenerator;
  * @group EventBus
  */
 class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
-	use MockWikiMapTrait;
 
 	private const MOCK_UUID = 'b14a2ee4-f5df-40f3-b995-ce6c954e29e3';
 	private const MOCK_STREAM_NAME = 'test.mediawiki.page_change';
@@ -94,7 +92,6 @@ class PageChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 		if ( $this->setUpHasRun ) {
 			return;
 		}
-		$this->mockWikiMap();
 
 		$globalIdGenerator = $this->createMock( GlobalIdGenerator::class );
 		$globalIdGenerator->method( 'newUUIDv4' )->willReturn( self::MOCK_UUID );
