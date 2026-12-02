@@ -82,6 +82,17 @@ class EventBus {
 	 */
 	public const VALUE_UNKNOWN = "__value_unknown__";
 
+	/** @const string for failed requests whose response does not identify the failed events.
+	 *  This could include server or infrastructure causes, such as timeouts or proxy errors.
+	 */
+	private const FAILURE_KIND_UNSPECIFIED = "unspecified";
+
+	/** @const string for events that cannot be serialized */
+	private const FAILURE_KIND_EVENTS_UNSERIALIZABLE = "events_unserializable";
+
+	/** @const string for when no request was attempted */
+	private const STATUS_CODE_NONE = "none";
+
 	/** @var LoggerInterface instance for all EventBus instances */
 	private static $logger;
 
@@ -203,6 +214,51 @@ class EventBus {
 	}
 
 	/**
+	 * Increment events_failed_total and events_failed_by_stream_total for failed events.
+	 *
+	 * @param array $failedEvents the events that failed
+	 * @param string $failureKind the kind of failure (such as "unspecified")
+	 * @param int|string $statusCode the http status code if available, or 0 on request failures
+	 *   that do not result in a status code (such as timeout), or "none" if no request was made
+	 * @param array $baseMetricLabels
+	 * @return int the number of failed events
+	 */
+	private function incrementFailedEventsMetrics(
+		array $failedEvents,
+		string $failureKind,
+		$statusCode,
+		array $baseMetricLabels
+	): int {
+		$failedEventsCount = count( $failedEvents );
+
+		$this->incrementMetricByValue(
+			"events_failed_total",
+			$failedEventsCount,
+			$baseMetricLabels,
+			[
+				"failure_kind" => $failureKind,
+				"status_code" => $statusCode,
+			]
+		);
+
+		$failedEventsByStream = self::groupEventsByStream( $failedEvents );
+		foreach ( $failedEventsByStream as $streamName => $failedEventsForStream ) {
+			$this->incrementMetricByValue(
+				"events_failed_by_stream_total",
+				count( $failedEventsForStream ),
+				$baseMetricLabels,
+				[
+					"failure_kind" => $failureKind,
+					"status_code" => $statusCode,
+					"stream_name" => $streamName,
+				]
+			);
+		}
+
+		return $failedEventsCount;
+	}
+
+	/**
 	 * Deliver an array of events to the remote event intake service.
 	 *
 	 * When emitting events, consider using {@link EventBusSendUpdate} instead of manually wrapping this
@@ -216,6 +272,9 @@ class EventBus {
 	 * - events_accepted_total
 	 * - events_failed_total
 	 * - events_failed_by_stream_total
+	 *     (events_failed_total and events_failed_by_stream_total are labeled by failure_kind:
+	 *     the failure kinds that the event service returns, "unspecified" if the response
+	 *     does not identify the failed events, or "events_unserializable")
 	 * - event_service_response_total
 	 * - event_batch_not_enqueable_total
 	 * - event_batch_is_string_total
@@ -330,6 +389,14 @@ class EventBus {
 				1,
 				$baseMetricLabels
 			);
+			// Count the events as failed, so that each outgoing event is counted
+			// as accepted or failed. No request is sent, so there is no status code.
+			$this->incrementFailedEventsMetrics(
+				$events,
+				self::FAILURE_KIND_EVENTS_UNSERIALIZABLE,
+				self::STATUS_CODE_NONE,
+				$baseMetricLabels
+			);
 			// serializeEvents has already logged, so we can just return.
 			return "Unable to serialize events";
 		}
@@ -380,6 +447,7 @@ class EventBus {
 		// This will be used to calculate events_accepted_count later.
 		$failedEventsCountTotal = 0;
 
+		// 0: no response: the request failed. For example, it timed out or could not connect.
 		// 201: all events accepted.
 		// 202: all events accepted but not necessarily persisted. HTTP response is returned 'hastily'.
 		// 207: some but not all events accepted: either due to validation failure or error.
@@ -397,7 +465,9 @@ class EventBus {
 				[ "status_code" => $code ]
 			);
 
-			if ( $code == 207 || $code >= 300 ) {
+			// MultiHttpClient returns 0 for transport-level failures, such as timeouts.
+			// TODO: Consider whether all codes less than 200 are errors, not only 0.
+			if ( $code == 0 || $code == 207 || $code >= 300 ) {
 				$message = empty( $res['error'] ) ?
 					(string)$code . ': ' . (string)$res['reason'] : $res['error'];
 				// Limit the maximum size of the logged context to 8 kilobytes as that's where logstash
@@ -410,7 +480,9 @@ class EventBus {
 				];
 				self::logger()->error( "Unable to deliver all events: {$message}", $context );
 
-				if ( isset( $res['body'] ) ) {
+				// The number of failed events that the response body identifies.
+				$failedEventsCountFromBody = 0;
+				if ( isset( $res['body'] ) && $res['body'] !== '' ) {
 					// We expect the event service to return an array of objects
 					// in the response body.
 					// FormatJson::decode will return `null` if the message failed to parse.
@@ -444,38 +516,29 @@ class EventBus {
 								$failureInfos
 							);
 
-							$failedEventsCount = count( $failedEvents );
-							$failedEventsCountTotal += $failedEventsCount;
-
-							// increment events_failed_total
-							$this->incrementMetricByValue(
-								"events_failed_total",
-								$failedEventsCount,
-								$baseMetricLabels,
-								[
-									"failure_kind" => $failureKind,
-									"status_code" => $code,
-								]
+							$failedEventsCountFromBody += $this->incrementFailedEventsMetrics(
+								$failedEvents,
+								$failureKind,
+								$code,
+								$baseMetricLabels
 							);
-
-							// Group failed events by stream and increment events_failed_by_stream_total.
-							$failedEventsByStream = self::groupEventsByStream( $failedEvents );
-							foreach ( $failedEventsByStream as $streamName => $failedEventsForStream ) {
-								$this->incrementMetricByValue(
-									"events_failed_by_stream_total",
-									count( $failedEventsForStream ),
-									$baseMetricLabels,
-									[
-										"failure_kind" => $failureKind,
-										"status_code" => $code,
-										"stream_name" => $streamName,
-									]
-								);
-							}
 						}
 					} else {
 						self::logger()->error( "Invalid event service response body", $context );
 					}
+				}
+				// If $failedEventsCountFromBody is 0, the response body does not identify the
+				// failed events, for example after a timeout (code 0) or an error page from a proxy.
+				// Unless the response is a 207 (partial success), count all events in the request as failed.
+				if ( $failedEventsCountFromBody === 0 && $code != 207 ) {
+					$failedEventsCountTotal += $this->incrementFailedEventsMetrics(
+						FormatJson::decode( $postBodies[$i], true ) ?? [],
+						self::FAILURE_KIND_UNSPECIFIED,
+						$code,
+						$baseMetricLabels
+					);
+				} else {
+					$failedEventsCountTotal += $failedEventsCountFromBody;
 				}
 				$results[] = "Unable to deliver all events: $message";
 			}

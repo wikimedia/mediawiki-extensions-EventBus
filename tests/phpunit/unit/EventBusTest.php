@@ -2,7 +2,10 @@
 
 use MediaWiki\Extension\EventBus\EventBus;
 use MediaWiki\Extension\EventBus\EventFactory;
+use MediaWiki\Json\FormatJson;
 use Wikimedia\Http\MultiHttpClient;
+use Wikimedia\Stats\StatsFactory;
+use Wikimedia\Stats\UnitTestingHelper;
 
 /**
  * @covers \MediaWiki\Extension\EventBus\EventBus
@@ -335,5 +338,226 @@ class EventBusTest extends MediaWikiUnitTestCase {
 			null
 		);
 		$this->assertSame( $expectedResponse, $eventBus->send( $body, EventBus::TYPE_ALL ) );
+	}
+
+	/**
+	 * @param string $streamName
+	 * @param string $id
+	 * @return array
+	 */
+	private static function newTestEvent( string $streamName, string $id ): array {
+		return [
+			"schema" => "/mediawiki/job/1.0.0",
+			"meta" => [
+				"stream" => $streamName,
+				"id" => $id,
+			],
+			"type" => "deletePage",
+		];
+	}
+
+	/**
+	 * @param array $httpResponses the responses that runMulti returns
+	 * @return MultiHttpClient
+	 */
+	private function newHttpClientWithResponses( array $httpResponses ): MultiHttpClient {
+		$httpClient = $this->createNoOpMock( MultiHttpClient::class, [ 'runMulti' ] );
+		$httpClient->method( 'runMulti' )->willReturn( $httpResponses );
+		return $httpClient;
+	}
+
+	/**
+	 * @param MultiHttpClient $httpClient
+	 * @param UnitTestingHelper $stats
+	 * @param int $maxBatchByteSize
+	 * @return EventBus
+	 */
+	private function newEventBusWithStats(
+		MultiHttpClient $httpClient,
+		UnitTestingHelper $stats,
+		int $maxBatchByteSize = 1000000
+	): EventBus {
+		return new EventBus(
+			$httpClient,
+			EventBus::TYPE_ALL,
+			$this->createNoOpMock( EventFactory::class ),
+			'test.org',
+			$maxBatchByteSize,
+			null,
+			false,
+			"test_eventbus",
+			$stats->getStatsFactory()
+		);
+	}
+
+	public function testSendCountsAllEventsAsAcceptedOnSuccess() {
+		$stats = StatsFactory::newUnitTestingHelper()->withComponent( 'EventBus' );
+		$eventBus = $this->newEventBusWithStats(
+			$this->newHttpClientWithResponses( [ [ 'response' => [ 'code' => 201 ] ] ] ),
+			$stats
+		);
+
+		$result = $eventBus->send( [
+			self::newTestEvent( 'stream_a', '1' ),
+			self::newTestEvent( 'stream_b', '2' ),
+		], EventBus::TYPE_JOB );
+
+		$this->assertTrue( $result );
+		$this->assertSame( 2.0, $stats->sum( 'events_outgoing_total' ) );
+		$this->assertSame( 2.0, $stats->sum( 'events_accepted_total' ) );
+		$this->assertSame(
+			[],
+			preg_grep( '/events_failed/', $stats->getAllFormatted() ),
+			'A successful request must not record failed events'
+		);
+	}
+
+	public static function provideFailedRequestWithoutFailedEventsInBody() {
+		yield 'Timeout or connection failure (code 0)' => [
+			[ 'code' => 0, 'reason' => '', 'body' => '', 'error' => 'Connection timed out' ],
+			'0',
+			"Unable to deliver all events: Connection timed out",
+		];
+		yield 'Error page from a proxy (503 with HTML body)' => [
+			[
+				'code' => 503,
+				'reason' => 'Service Unavailable',
+				'body' => '<html><body>upstream connect error</body></html>',
+			],
+			'503',
+			"Unable to deliver all events: 503: Service Unavailable",
+		];
+		yield 'Server error with no body (500)' => [
+			[ 'code' => 500, 'reason' => 'Internal Server Error' ],
+			'500',
+			"Unable to deliver all events: 500: Internal Server Error",
+		];
+	}
+
+	/**
+	 * @dataProvider provideFailedRequestWithoutFailedEventsInBody
+	 */
+	public function testSendCountsAllEventsAsFailedWhenResponseDoesNotIdentifyThem(
+		array $httpResponse,
+		string $expectedStatusCode,
+		string $expectedResult
+	) {
+		$stats = StatsFactory::newUnitTestingHelper()->withComponent( 'EventBus' );
+		$eventBus = $this->newEventBusWithStats(
+			$this->newHttpClientWithResponses( [ [ 'response' => $httpResponse ] ] ),
+			$stats
+		);
+
+		$result = $eventBus->send( [
+			self::newTestEvent( 'test_stream', '1' ),
+			self::newTestEvent( 'test_stream', '2' ),
+		], EventBus::TYPE_JOB );
+
+		$this->assertSame( [ $expectedResult ], $result );
+		$this->assertSame( 2.0, $stats->sum( 'events_outgoing_by_stream_total{stream_name="test_stream"}' ) );
+		$this->assertSame( 2.0, $stats->sum(
+			'events_failed_total{failure_kind="unspecified",status_code="' . $expectedStatusCode . '"}'
+		) );
+		$this->assertSame( 2.0, $stats->sum(
+			'events_failed_by_stream_total{failure_kind="unspecified",' .
+				'status_code="' . $expectedStatusCode . '",stream_name="test_stream"}'
+		) );
+		$this->assertSame( 0.0, $stats->sum( 'events_accepted_total' ) );
+	}
+
+	public static function provideFailedEventsInBody() {
+		yield 'Partial success (207) lists the failed events' => [
+			207,
+			'invalid',
+			[ 'invalid' => [ [ 'event' => self::newTestEvent( 'test_stream', '1' ) ] ] ],
+			1.0,
+		];
+		yield 'Server error (500) lists the failed events' => [
+			500,
+			'error',
+			[
+				'error' => [
+					[ 'event' => self::newTestEvent( 'test_stream', '1' ) ],
+					[ 'event' => self::newTestEvent( 'test_stream', '2' ) ],
+				],
+			],
+			2.0,
+		];
+	}
+
+	/**
+	 * @dataProvider provideFailedEventsInBody
+	 */
+	public function testSendCountsFailedEventsFromResponseBody(
+		int $code,
+		string $failureKind,
+		array $responseBody,
+		float $expectedFailedCount
+	) {
+		$stats = StatsFactory::newUnitTestingHelper()->withComponent( 'EventBus' );
+		$eventBus = $this->newEventBusWithStats(
+			$this->newHttpClientWithResponses( [
+				[ 'response' => [ 'code' => $code, 'reason' => 'x', 'body' => json_encode( $responseBody ) ] ],
+			] ),
+			$stats
+		);
+
+		$eventBus->send( [
+			self::newTestEvent( 'test_stream', '1' ),
+			self::newTestEvent( 'test_stream', '2' ),
+		], EventBus::TYPE_JOB );
+
+		$this->assertSame( $expectedFailedCount, $stats->sum( 'events_failed_total' ) );
+		$this->assertSame(
+			$expectedFailedCount,
+			$stats->sum(
+				'events_failed_by_stream_total{failure_kind="' . $failureKind . '",stream_name="test_stream"}'
+			)
+		);
+		$this->assertSame( 2.0 - $expectedFailedCount, $stats->sum( 'events_accepted_total' ) );
+	}
+
+	public function testSendCountsOnlyEventsOfFailedPartition() {
+		$stats = StatsFactory::newUnitTestingHelper()->withComponent( 'EventBus' );
+		$events = [
+			self::newTestEvent( 'stream_a', '1' ),
+			self::newTestEvent( 'stream_b', '2' ),
+		];
+		// Make the batch too large for one request, so that each event goes in its own request.
+		$maxBatchByteSize = strlen( FormatJson::encode( [ $events[0] ], false, FormatJson::ALL_OK ) ) + 1;
+		$eventBus = $this->newEventBusWithStats(
+			$this->newHttpClientWithResponses( [
+				[ 'response' => [ 'code' => 0, 'reason' => '', 'body' => '', 'error' => 'Connection timed out' ] ],
+				[ 'response' => [ 'code' => 201 ] ],
+			] ),
+			$stats,
+			$maxBatchByteSize
+		);
+
+		$eventBus->send( $events, EventBus::TYPE_JOB );
+
+		$this->assertSame( 1.0, $stats->sum( 'event_batch_partitioned_total' ) );
+		$this->assertSame( 1.0, $stats->sum( 'events_failed_total' ) );
+		$this->assertSame( 1.0, $stats->sum( 'events_failed_by_stream_total{stream_name="stream_a"}' ) );
+		$this->assertSame( 1.0, $stats->sum( 'events_accepted_total' ) );
+	}
+
+	public function testSendCountsUnserializableEventsAsFailed() {
+		$stats = StatsFactory::newUnitTestingHelper()->withComponent( 'EventBus' );
+		$httpClient = $this->createNoOpMock( MultiHttpClient::class, [ 'runMulti' ] );
+		$httpClient->expects( $this->never() )->method( 'runMulti' );
+		$eventBus = $this->newEventBusWithStats( $httpClient, $stats );
+		$unserializableEvent = self::newTestEvent( 'test_stream', '1' );
+		// JSON cannot encode INF.
+		$unserializableEvent['value'] = INF;
+
+		$result = $eventBus->send( [ $unserializableEvent ], EventBus::TYPE_JOB );
+
+		$this->assertSame( "Unable to serialize events", $result );
+		$this->assertSame( 1.0, $stats->sum( 'event_batch_not_serializable_total' ) );
+		$this->assertSame( 1.0, $stats->sum(
+			'events_failed_by_stream_total{failure_kind="events_unserializable",' .
+				'status_code="none",stream_name="test_stream"}'
+		) );
 	}
 }
