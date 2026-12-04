@@ -1,0 +1,8 @@
+{
+	"@metadata": {
+		"authors": [
+			"Vajotwo"
+		]
+	},
+	"eventbus-desc": "Propaga łe informasion sui canbiamenti a un servisio de eventi RESTful"
+}
