@@ -479,6 +479,7 @@ class UserChangeEventSerializerTest extends MediaWikiIntegrationTestCase {
 			'wgArticlePath' => [ $foreignWikiId => '/wiki/$1' ],
 		];
 		$conf->suffixes = [ 'wiki' ];
+		$conf->wikis = [ $foreignWikiId ];
 		$this->setMwGlobals( 'wgConf', $conf );
 
 		$foreignUser = new UserIdentityValue( 7, 'ForeignUser', $foreignWikiId );
