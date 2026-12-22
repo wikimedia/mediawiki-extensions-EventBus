@@ -1,0 +1,8 @@
+{
+	"@metadata": {
+		"authors": [
+			"Dj"
+		]
+	},
+	"eventbus-desc": "Továbbítja a változásokkal kapcsolatos információkat egy REST-alapú eseményszolgáltatásnak."
+}
